@@ -125,7 +125,7 @@ def test_profile_and_cli(shop_traces, shop_db, tmp_path, capsys):
     assert profile["data"][0]["database"] == "shop" and len(profile["journeys"]) == 2
 
     assert cli.main(["runtime", "--config", "unused"], obs=obs) == 0
-    assert len(json.loads(capsys.readouterr().out)) == 5
+    assert len(json.loads(capsys.readouterr().out)) == 9
 
     seen = {}
 
@@ -155,8 +155,8 @@ def test_push_sends_facts_to_recover(shop_traces, monkeypatch, capsys):
         == 0
     )
     assert seen["url"] == "http://recover/v1/estate/runtime" and seen["auth"] == "Bearer k"
-    assert {f["kind"] for f in seen["facts"]} == {"http", "grpc", "topic"}
-    assert json.loads(capsys.readouterr().out)["pushed"] == 5
+    assert {f["kind"] for f in seen["facts"]} == {"http", "grpc", "topic", "database"}
+    assert json.loads(capsys.readouterr().out)["pushed"] == 9
 
 
 def test_mcp_tools(shop_traces, shop_db):
@@ -170,7 +170,7 @@ def test_mcp_tools(shop_traces, shop_db):
     def call(name, **args):
         return json.loads(asyncio.run(server.call_tool(name, args)).content[0].text)
 
-    assert len(call("runtime_edges")) == 5
+    assert len(call("runtime_edges")) == 9
     assert call("traffic_profile", service="orders")["operations"][0]["operation"] == "POST /orders"
     assert call("journeys", limit=1)[0]["count"] == 30
     assert call("data_profile", database="nope") == {"error": "no database 'nope'; configured: shop"}

@@ -111,6 +111,20 @@ class Shop:
             "orders",
             trace,
             o,
+            3,
+            t + 45,
+            2,
+            {
+                "db.system": "oracle",
+                "server.address": "ORA-PROD.corp.example.com",
+                "db.name": "ORDERS",
+                "db.statement": "select * from orders where email='alice@example.com'",
+            },
+        )
+        self.span(
+            "orders",
+            trace,
+            o,
             4,
             t + 50,
             1,

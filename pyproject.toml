@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "valxel-obs"
+version = "0.1.0"
+description = "Valxel observability MCP server: read-only runtime evidence and test-data shape from an estate's traces, metrics and database statistics."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "BUSL-1.1" }
+dependencies = ["pydantic>=2.7", "httpx>=0.27", "pyyaml>=6.0"]
+
+[project.optional-dependencies]
+# Database statistics from Postgres catalogs.
+postgres = ["psycopg[binary]>=3.2"]
+# The MCP server.
+service = ["mcp>=2.0,<3"]
+dev = ["pytest>=8", "pytest-cov>=6", "mcp>=2.0,<3", "psycopg[binary]>=3.2"]
+lint = ["ruff==0.17.6"]
+
+[project.scripts]
+valxel-obs = "valxel_obs.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/valxel_obs"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]

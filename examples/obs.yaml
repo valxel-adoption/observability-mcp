@@ -1,0 +1,24 @@
+# One domain's observability. Lives in the domain's governance repo; holds no secrets.
+domain: payments
+window: 7d
+min_cell: 11            # may be raised, never lowered
+sample_ratio: 0.1       # the tracing sample rate, so call rates are scaled back up
+services: [ledger, payments-api, refunds-worker]   # omit for every service with traffic
+
+traces:
+  kind: jaeger          # or: kind: otlp_file, path: exports/
+  url: https://jaeger-query.observability.internal
+  token_env: JAEGER_RO_TOKEN
+  limit: 500
+
+service_graph:          # optional: unsampled edges from the servicegraph connector or Tempo
+  url: https://prometheus.observability.internal
+  token_env: PROM_RO_TOKEN
+
+databases:
+  - name: ledger
+    dsn_env: LEDGER_RO_DSN    # a read replica, or a role that can read the catalogs
+    schema: public
+
+data_contracts:
+  - ../contracts/ledger.data.yaml   # tables.<table>.columns.<column>: pii | phi | financial | secret | general

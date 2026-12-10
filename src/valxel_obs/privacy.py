@@ -39,6 +39,8 @@ ALLOWED_ATTRS = {
     "server.address",
     "net.peer.name",
     "db.system",
+    "db.name",  # the database's name, not a statement
+    "db.namespace",
 }
 
 # Column names that look personal or secret when no contract says otherwise.

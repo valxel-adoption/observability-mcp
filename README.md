@@ -9,7 +9,10 @@ Two things use it:
 
 - **Recover's runtime refresh.** `valxel-obs runtime --push` sends the edges seen at runtime to
   Recover, which marks each code edge confirmed or code-only, adds edges the code graph missed, and
-  lets the readiness check pass for edges with runtime evidence. Run it nightly.
+  lets the readiness check pass for edges with runtime evidence. Run it nightly. It includes
+  traffic leaving the estate (`external:http:<host>`, and `external:database:<system>@<host>/<db>`
+  from database client spans) and traffic arriving from outside (`external:inbound`, from entry
+  spans with no parent), so Recover can confirm external dependencies and exposure.
 - **The test-data profile.** `valxel-obs profile` writes `testdata/profile.yaml` for the domain's
   governance repo: traffic per operation, common journeys and database shape, which test-data
   generators and performance tests use as their model.
@@ -53,7 +56,7 @@ All read-only.
 
 | Tool | Returns |
 | --- | --- |
-| `runtime_edges` | Edges seen at runtime: source, target, kind, route/service/topic, calls per minute |
+| `runtime_edges` | Edges seen at runtime: source, target, kind, route/service/topic, calls per minute; external hosts and databases; inbound entry points |
 | `traffic_profile` | A service's operations: share, error rate, p50/p95 latency and request size |
 | `journeys` | The most common sequences of operations across services, with their share |
 | `data_profile` | A database's tables, columns and relationships from its statistics |

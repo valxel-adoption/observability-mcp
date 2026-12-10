@@ -18,7 +18,7 @@ def edges(facts):
 
 def test_otlp_files_keep_only_allowed_attributes(shop_traces):
     spans = OtlpFileSource(shop_traces).spans(W.seconds)
-    assert len(spans) == 30 * 9 + 12 * 3
+    assert len(spans) == 30 * 10 + 12 * 3
     dumped = json.dumps([s.model_dump() for s in spans])
     for leaked in ("url.full", "authorization", "Bearer", "db.statement", "alice@example.com", "user="):
         assert leaked not in dumped
@@ -33,7 +33,13 @@ def test_runtime_edges_from_traces(shop_traces):
         ("frontend", "orders", "http", "GET /orders/{id}"),
         ("orders", "ledger", "http", "POST"),  # no spans of its own: named by peer.service
         ("orders", "billing", "topic", "orders.created"),
-    }  # api.stripe.com is a third party, so it isn't an edge
+        # leaving the estate: a third party and a database, named the way Recover names them
+        ("orders", "external:http:api.stripe.com", "http", "api.stripe.com"),
+        ("orders", "external:database:oracle@ora-prod.corp.example.com/orders", "database", "oracle"),
+        # arriving from outside: entry spans with no parent
+        ("external:inbound", "frontend", "http", "POST /checkout"),
+        ("external:inbound", "frontend", "http", "GET /product/{id}"),
+    }
     by = {(f.source, f.target, f.detail): f for f in facts}
     assert by[("frontend", "cartservice", "hipstershop.CartService")].calls_per_min == 0.5  # 30 calls / 60 min
     assert all(f.window == "1h" for f in facts)

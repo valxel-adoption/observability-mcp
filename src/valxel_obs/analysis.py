@@ -58,17 +58,42 @@ def _call(server: Span | None, client: Span | None) -> tuple[EdgeKind, str]:
     return EdgeKind.HTTP, f"{method} {route}" if route else method
 
 
+_LOOPBACK = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
+
+
+def _host(span: Span) -> str:
+    return str(span.attrs.get("server.address") or span.attrs.get("net.peer.name") or "").lower()
+
+
+def _is_external(host: str) -> bool:
+    return bool(host) and host not in _LOOPBACK and "." in host and not host.endswith(_INTERNAL_SUFFIXES)
+
+
 def _peer(span: Span) -> str | None:
-    """The service a client span calls when that service has no spans of its own: peer.service, or
-    a host inside the cluster. External hosts are left out; they aren't estate components."""
+    """The service a client span calls when that service has no spans of its own: peer.service, a
+    host inside the cluster, or an external system (`external:http:<host>`)."""
     if span.attrs.get("peer.service"):
         return str(span.attrs["peer.service"])
-    host = str(span.attrs.get("server.address") or span.attrs.get("net.peer.name") or "")
-    if not host or host.replace(".", "").isdigit():
+    host = _host(span)
+    if not host or host in _LOOPBACK:
         return None
-    if "." in host and not host.endswith(_INTERNAL_SUFFIXES):
+    if _is_external(host):
+        return f"external:http:{host}"
+    if host.replace(".", "").isdigit():
         return None
     return host.split(".", 1)[0]
+
+
+def _database(span: Span) -> str | None:
+    """`external:database:<system>@<host>/<db>` for a database client span, named the way Recover
+    names a datasource from config."""
+    system = span.attrs.get("db.system")
+    host = _host(span)
+    if not system or not host or host in _LOOPBACK:
+        return None
+    name = span.attrs.get("db.name") or span.attrs.get("db.namespace")
+    label = f"{system}@{host}" + (f"/{name}" if name else "")
+    return f"external:database:{label.lower()}"
 
 
 def runtime_edges(spans: Iterable[Span], window: Window, sample_ratio: float = 1.0) -> list[RuntimeFact]:
@@ -89,10 +114,23 @@ def runtime_edges(spans: Iterable[Span], window: Window, sample_ratio: float = 1
             counts[(parent.service, s.service, kind, detail)] += 1
         if s.kind == SpanKind.CLIENT:
             remote = [c for c in children.get((s.trace_id, s.span_id), []) if c.service != s.service]
+            if remote:
+                continue
+            db = _database(s)
+            if db:
+                counts[(s.service, db, EdgeKind.DATABASE, str(s.attrs.get("db.system")))] += 1
+                continue
             target = _peer(s)
-            if not remote and target and target != s.service:
+            if target and target != s.service:
                 kind, detail = _call(None, s)
+                if target.startswith("external:"):
+                    detail = target.split(":", 2)[2]  # the host: routes of third parties aren't ours to keep
                 counts[(s.service, target, kind, detail)] += 1
+
+    # Requests arriving from outside: entry spans with no parent anywhere in the trace.
+    for s in spans:
+        if s.kind == SpanKind.SERVER and not s.parent_id:
+            counts[("external:inbound", s.service, EdgeKind.HTTP, operation_name(s))] += 1
 
     producers: dict[str, set[str]] = defaultdict(set)
     consumed: Counter[tuple[str, str]] = Counter()  # (topic, consumer) -> messages

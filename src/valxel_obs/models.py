@@ -40,8 +40,8 @@ class EdgeKind(StrEnum):
 
 
 class RuntimeFact(BaseModel):
-    """An edge seen at runtime: the shape Recover takes on POST /v1/estate/runtime. Ends are service
-    names as observability reports them; Recover maps them to components. Calls leaving the estate
+    """An edge seen at runtime: the shape Estate Mapper takes on POST /v1/estate/runtime. Ends are service
+    names as observability reports them; Estate Mapper maps them to components. Calls leaving the estate
     go to `external:http:<host>` or `external:database:<system>@<host>/<db>`; requests arriving
     from outside come from `external:inbound`."""
 

@@ -1,4 +1,4 @@
-"""Read-only MCP tools over one domain's observability. Recover's runtime refresh, the domain agent
+"""Read-only MCP tools over one domain's observability. Estate Mapper's runtime refresh, the domain agent
 and the test-data generator call these; none of them can reach a span, a row or a value through it."""
 
 from __future__ import annotations
@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from . import telemetry
 from .config import Observability
 
 
@@ -24,11 +25,14 @@ def build_server(obs: Observability) -> Any:
     # Reads from the domain's tracing, metrics and databases, all outside this server.
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=True)
 
-    def answer(fn: Any, *args: Any, **kwargs: Any) -> str:
-        try:
-            result = fn(*args, **kwargs)
-        except (KeyError, ValueError, RuntimeError) as exc:
-            return json.dumps({"error": str(exc).strip("'\"")})
+    def answer(tool: str, fn: Any, *args: Any, **kwargs: Any) -> str:
+        with telemetry.tool_span(tool, domain=obs.config.domain) as out:
+            try:
+                result = fn(*args, **kwargs)
+            except (KeyError, ValueError, RuntimeError) as exc:
+                out.update(outcome="error", error_type=type(exc).__name__)
+                return json.dumps({"error": str(exc).strip("'\"")})
+            out["items"] = len(result) if isinstance(result, list) else 1
         if isinstance(result, list):
             return json.dumps([r.model_dump(mode="json") if hasattr(r, "model_dump") else r for r in result], indent=1)
         return json.dumps(result.model_dump(mode="json") if hasattr(result, "model_dump") else result, indent=1)
@@ -36,33 +40,33 @@ def build_server(obs: Observability) -> Any:
     @mcp.tool(annotations=read_only)
     def runtime_edges(window: str = "") -> str:
         """Edges between services seen at runtime over the window ("7d", "24h"): source, target, kind
-        (http, grpc, topic), the route, gRPC service or topic, and calls per minute. Recover takes
+        (http, grpc, topic), the route, gRPC service or topic, and calls per minute. Estate Mapper takes
         these on POST /v1/estate/runtime."""
-        return answer(obs.runtime_facts, window or None)
+        return answer("runtime_edges", obs.runtime_facts, window or None)
 
     @mcp.tool(annotations=read_only)
     def traffic_profile(service: str, window: str = "") -> str:
         """A service's request mix: per operation, its share of calls, error rate, p50/p95 latency and
         request size. Operations with too few calls to report are counted, not named."""
-        return answer(obs.traffic, service, window or None)
+        return answer("traffic_profile", obs.traffic, service, window or None)
 
     @mcp.tool(annotations=read_only)
     def journeys(window: str = "", limit: int = 20) -> str:
         """The most common sequences of operations requests pass through, across services, with their
         share of traffic. Test journeys and load models start from these."""
-        return answer(obs.journeys, window or None, max(1, min(limit, 100)))
+        return answer("journeys", obs.journeys, window or None, max(1, min(limit, 100)))
 
     @mcp.tool(annotations=read_only)
     def data_profile(database: str) -> str:
         """A database's shape from its statistics: row counts, per column null rate, distinct values
         and width, and children per parent for each foreign key. Classified columns show name and
         class only. Never reads rows."""
-        return answer(obs.data, database)
+        return answer("data_profile", obs.data, database)
 
     @mcp.tool(annotations=read_only)
     def testdata_profile(window: str = "") -> str:
         """The domain's whole test-data profile (traffic, journeys, data shape), as kept in
         testdata/profile.yaml in its governance repo."""
-        return answer(obs.profile, window or None)
+        return answer("testdata_profile", obs.profile, window or None)
 
     return mcp

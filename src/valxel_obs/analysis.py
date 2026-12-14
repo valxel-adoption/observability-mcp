@@ -85,7 +85,7 @@ def _peer(span: Span) -> str | None:
 
 
 def _database(span: Span) -> str | None:
-    """`external:database:<system>@<host>/<db>` for a database client span, named the way Recover
+    """`external:database:<system>@<host>/<db>` for a database client span, named the way Estate Mapper
     names a datasource from config."""
     system = span.attrs.get("db.system")
     host = _host(span)

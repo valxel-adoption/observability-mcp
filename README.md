@@ -7,12 +7,12 @@ row counts and column statistics. No span, row, payload or value leaves it. See
 
 Two things use it:
 
-- **Recover's runtime refresh.** `valxel-obs runtime --push` sends the edges seen at runtime to
-  Recover, which marks each code edge confirmed or code-only, adds edges the code graph missed, and
+- **Estate Mapper's runtime refresh.** `valxel-obs runtime --push` sends the edges seen at runtime to
+  Estate Mapper, which marks each code edge confirmed or code-only, adds edges the code graph missed, and
   lets the readiness check pass for edges with runtime evidence. Run it nightly. It includes
   traffic leaving the estate (`external:http:<host>`, and `external:database:<system>@<host>/<db>`
   from database client spans) and traffic arriving from outside (`external:inbound`, from entry
-  spans with no parent), so Recover can confirm external dependencies and exposure.
+  spans with no parent), so Estate Mapper can confirm external dependencies and exposure.
 - **The test-data profile.** `valxel-obs profile` writes `testdata/profile.yaml` for the domain's
   governance repo: traffic per operation, common journeys and database shape, which test-data
   generators and performance tests use as their model.
@@ -45,7 +45,7 @@ pip install -e ".[postgres,service]"
 export JAEGER_RO_TOKEN=... LEDGER_RO_DSN=postgresql://ro@replica/ledger
 
 valxel-obs runtime --config obs.yaml                                  # print runtime facts
-VALXEL_RECOVER_API_KEY=... valxel-obs runtime --config obs.yaml --push https://recover.internal
+VALXEL_ESTATE_MAPPER_API_KEY=... valxel-obs runtime --config obs.yaml --push https://estate-mapper.internal
 valxel-obs profile --config obs.yaml --out testdata/profile.yaml
 valxel-obs mcp --config obs.yaml                                      # MCP tools over stdio
 ```
@@ -62,11 +62,20 @@ All read-only.
 | `data_profile` | A database's tables, columns and relationships from its statistics |
 | `testdata_profile` | The whole profile, as kept in `testdata/profile.yaml` |
 
+## Telemetry
+
+`valxel-obs mcp` logs one JSON object per line on stderr at INFO (stdout is MCP's). With
+`OTEL_EXPORTER_OTLP_ENDPOINT` set (and the `telemetry` extra, which the image has), each tool call is
+a span, `valxel_obs.tool <name>`, and the metrics `valxel_obs.tool.calls` (by tool and outcome) and
+`valxel_obs.tool.duration` are exported over OTLP (`telemetry.py`). They carry the tool, the domain,
+the outcome and how many items came back: never the arguments' values or the results, which describe
+the domain's traffic and data. A failure is marked by its error's type, not its message.
+
 ## Not in this release
 
 - Tempo's and other backends' native query APIs (export OTLP files or use Jaeger-compatible query
   until then); Kafka metadata beyond what spans record; databases other than Postgres.
-- Matching a runtime call to a specific operation when Recover confirms edges: Recover confirms per
+- Matching a runtime call to a specific operation when Estate Mapper confirms edges: Estate Mapper confirms per
   caller, provider and protocol today.
 
 ## License

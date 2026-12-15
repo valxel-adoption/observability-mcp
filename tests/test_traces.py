@@ -33,7 +33,7 @@ def test_runtime_edges_from_traces(shop_traces):
         ("frontend", "orders", "http", "GET /orders/{id}"),
         ("orders", "ledger", "http", "POST"),  # no spans of its own: named by peer.service
         ("orders", "billing", "topic", "orders.created"),
-        # leaving the estate: a third party and a database, named the way Recover names them
+        # leaving the estate: a third party and a database, named the way Estate Mapper names them
         ("orders", "external:http:api.stripe.com", "http", "api.stripe.com"),
         ("orders", "external:database:oracle@ora-prod.corp.example.com/orders", "database", "oracle"),
         # arriving from outside: entry spans with no parent

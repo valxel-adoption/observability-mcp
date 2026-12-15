@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-Recover needs runtime evidence (which services call which, how often) to mark edges confirmed,
+Estate Mapper needs runtime evidence (which services call which, how often) to mark edges confirmed,
 code-only or runtime-only, and the readiness check refuses feature work on edges without it. Test
 data needs the shape of production: request mix, payload sizes, error rates, the journeys requests
 take, row counts, null rates, cardinalities and the ratios between related tables. Both come from
@@ -25,7 +25,7 @@ production observability, which also holds personal, health and payment data.
 - Columns a data contract classifies as pii, phi, financial or secret show their name and class
   only. Columns with no contract whose names look personal are treated the same way. An unknown
   class in a contract stops the server rather than being guessed at.
-- Everything returned is an aggregate. Runtime facts name services as observability does; Recover
+- Everything returned is an aggregate. Runtime facts name services as observability does; Estate Mapper
   maps them to components.
 
 ## Consequences

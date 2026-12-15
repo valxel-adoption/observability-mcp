@@ -129,32 +129,34 @@ def test_profile_and_cli(shop_traces, shop_db, tmp_path, capsys):
 
     seen = {}
 
-    def recover(request: httpx.Request) -> httpx.Response:
+    def mapper(request: httpx.Request) -> httpx.Response:
         seen["auth"] = request.headers["authorization"]
         seen["facts"] = json.loads(request.content)
         return httpx.Response(200, json={"facts": len(seen["facts"]), "edges": 9})
 
-    client = httpx.Client(transport=httpx.MockTransport(recover))
-    assert cli.main(["runtime", "--config", "x", "--push", "http://recover/"], obs=obs, client=client) == 1
-    assert "VALXEL_RECOVER_API_KEY" in capsys.readouterr().err
+    client = httpx.Client(transport=httpx.MockTransport(mapper))
+    assert cli.main(["runtime", "--config", "x", "--push", "http://estate-mapper/"], obs=obs, client=client) == 1
+    assert "VALXEL_ESTATE_MAPPER_API_KEY" in capsys.readouterr().err
 
 
-def test_push_sends_facts_to_recover(shop_traces, monkeypatch, capsys):
-    monkeypatch.setenv("VALXEL_RECOVER_API_KEY", "k")
+def test_push_sends_facts_to_the_estate_mapper(shop_traces, monkeypatch, capsys):
+    monkeypatch.setenv("VALXEL_ESTATE_MAPPER_API_KEY", "k")
     seen = {}
 
-    def recover(request: httpx.Request) -> httpx.Response:
+    def mapper(request: httpx.Request) -> httpx.Response:
         seen["url"] = str(request.url)
         seen["auth"] = request.headers["authorization"]
         seen["facts"] = json.loads(request.content)
         return httpx.Response(200, json={"facts": len(seen["facts"]), "edges": 9})
 
-    client = httpx.Client(transport=httpx.MockTransport(recover))
+    client = httpx.Client(transport=httpx.MockTransport(mapper))
     assert (
-        cli.main(["runtime", "--config", "x", "--push", "http://recover/"], obs=shop_obs(shop_traces), client=client)
+        cli.main(
+            ["runtime", "--config", "x", "--push", "http://estate-mapper/"], obs=shop_obs(shop_traces), client=client
+        )
         == 0
     )
-    assert seen["url"] == "http://recover/v1/estate/runtime" and seen["auth"] == "Bearer k"
+    assert seen["url"] == "http://estate-mapper/v1/estate/runtime" and seen["auth"] == "Bearer k"
     assert {f["kind"] for f in seen["facts"]} == {"http", "grpc", "topic", "database"}
     assert json.loads(capsys.readouterr().out)["pushed"] == 9
 
@@ -176,3 +178,45 @@ def test_mcp_tools(shop_traces, shop_db):
     assert call("data_profile", database="nope") == {"error": "no database 'nope'; configured: shop"}
     assert call("testdata_profile")["domain"] == "shop"
     assert call("runtime_edges", window="bogus")["error"]
+
+
+def test_each_tool_call_is_a_span_with_its_outcome_and_never_its_values(shop_traces):
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from valxel_obs import telemetry
+    from valxel_obs.server import build_server
+
+    spans, reader, provider = InMemorySpanExporter(), InMemoryMetricReader(), TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(spans))
+    telemetry.use(provider.get_tracer("t"), MeterProvider(metric_readers=[reader]).get_meter("t"))
+    try:
+        server = build_server(shop_obs(shop_traces))
+        asyncio.run(server.call_tool("runtime_edges", {}))
+        asyncio.run(server.call_tool("data_profile", {"database": "nope"}))
+    finally:
+        telemetry._tracer = None
+        telemetry._instruments.clear()
+
+    ok, bad = spans.get_finished_spans()
+    assert (
+        ok.name == "valxel_obs.tool runtime_edges" and ok.attributes["outcome"] == "ok" and ok.attributes["items"] == 9
+    )
+    assert bad.attributes["outcome"] == "error" and bad.status.description == "KeyError"
+    assert ok.attributes["domain"] == "shop"
+    for s in (ok, bad):  # the tool and how it went: never the database asked for or what came back
+        assert "nope" not in json.dumps(dict(s.attributes)) and "orders" not in json.dumps(dict(s.attributes))
+    points = [
+        (dict(p.attributes), p.value)
+        for rm in reader.get_metrics_data().resource_metrics
+        for sm in rm.scope_metrics
+        for m in sm.metrics
+        if m.name == "valxel_obs.tool.calls"
+        for p in m.data.data_points
+    ]
+    assert sorted(points, key=str) == sorted(
+        [({"tool": "runtime_edges", "outcome": "ok"}, 1), ({"tool": "data_profile", "outcome": "error"}, 1)], key=str
+    )

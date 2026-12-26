@@ -29,7 +29,14 @@ class PrometheusServiceGraph:
         resp = self.client.get(f"{self.url}/api/v1/query", params={"query": QUERY.format(window=window.text)})
         resp.raise_for_status()
         out = []
-        for r in resp.json().get("data", {}).get("result", []):
+        result = resp.json()
+        if (
+            result.get("status") == "error"
+            or result.get("warnings")
+            or not isinstance(result.get("data", {}).get("result"), list)
+        ):
+            raise RuntimeError("incomplete service graph response")
+        for r in result["data"]["result"]:
             labels = r.get("metric", {})
             client, server = labels.get("client"), labels.get("server")
             ctype = labels.get("connection_type", "")

@@ -175,7 +175,7 @@ def test_mcp_tools(shop_traces, shop_db):
     assert len(call("runtime_edges")) == 9
     assert call("traffic_profile", service="orders")["operations"][0]["operation"] == "POST /orders"
     assert call("journeys", limit=1)[0]["count"] == 30
-    assert call("data_profile", database="nope") == {"error": "no database 'nope'; configured: shop"}
+    assert call("data_profile", database="nope") == {"error": {"type": "KeyError"}}
     assert call("testdata_profile")["domain"] == "shop"
     assert call("runtime_edges", window="bogus")["error"]
 

@@ -51,6 +51,7 @@ class RuntimeFact(BaseModel):
     detail: str
     calls_per_min: float | None = None
     window: str
+    rate_basis: str = "unknown"
 
 
 class OperationStats(BaseModel):
@@ -108,7 +109,7 @@ _WINDOW = re.compile(r"^(\d+)([mhd])$")
 
 
 class Window(BaseModel):
-    text: str = Field(pattern=_WINDOW.pattern)
+    text: str = Field(pattern=r"^[1-9]\d*[mhd]$")
 
     @property
     def seconds(self) -> int:

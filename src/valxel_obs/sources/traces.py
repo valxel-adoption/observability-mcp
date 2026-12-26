@@ -110,22 +110,30 @@ class JaegerSource:
         self.url = url.rstrip("/")
         self.services = services
         self.limit = limit
+        self.capped = False
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         self.client = client or httpx.Client(timeout=30, headers=headers)
 
     def _get(self, path: str, **params) -> dict:
         resp = self.client.get(f"{self.url}{path}", params=params)
         resp.raise_for_status()
-        return resp.json()
+        result = resp.json()
+        if result.get("errors") or not isinstance(result.get("data"), list):
+            raise RuntimeError("incomplete Jaeger response")
+        return result
 
     def spans(self, window_s: int) -> list[Span]:
+        self.capped = False
         services = self.services or [s for s in self._get("/api/services").get("data") or [] if s != "jaeger-query"]
         end_us = int(time.time() * 1_000_000)
         start_us = end_us - window_s * 1_000_000
         seen: dict[tuple[str, str], Span] = {}
         for service in services:
             data = self._get("/api/traces", service=service, start=start_us, end=end_us, limit=self.limit)
-            for trace in data.get("data") or []:
+            if data.get("errors") or not isinstance(data.get("data"), list):
+                raise RuntimeError("incomplete Jaeger response")
+            self.capped |= len(data["data"]) >= self.limit
+            for trace in data["data"]:
                 procs = {pid: p.get("serviceName", "unknown") for pid, p in (trace.get("processes") or {}).items()}
                 for s in trace.get("spans", []):
                     tags = {t["key"]: t.get("value") for t in s.get("tags", []) if "key" in t}

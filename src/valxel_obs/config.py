@@ -8,8 +8,11 @@ query-only token for the tracing backend and Prometheus."""
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import RLock
+from time import monotonic
 from typing import Any, Literal
 
 import yaml
@@ -35,7 +38,7 @@ class TracesConfig(_Strict):
     url: str | None = None  # jaeger
     token_env: str | None = None
     services: list[str] | None = None
-    limit: int = 500
+    limit: int = Field(500, ge=1)
 
 
 class ServiceGraphConfig(_Strict):
@@ -55,6 +58,7 @@ class Config(_Strict):
     domain: str
     window: str = "7d"
     min_cell: int = Field(MIN_CELL, ge=MIN_CELL)  # can be raised, never lowered
+    sampling: Literal["uniform", "tail", "per_service", "unknown"] = "unknown"
     sample_ratio: float = Field(1.0, gt=0, le=1)  # the tracing sample rate, to scale call rates
     services: list[str] | None = None  # the domain's services; default: every service with traffic
     traces: TracesConfig | None = None
@@ -95,6 +99,15 @@ def _env(name: str | None) -> str | None:
     return value
 
 
+@dataclass(frozen=True)
+class TraceRead:
+    spans: list[Span]
+    observed_at: datetime
+    fetched_at: datetime
+    expires: float
+    capped: bool
+
+
 class Observability:
     """What the CLI and the MCP tools ask of one domain's observability."""
 
@@ -115,7 +128,8 @@ class Observability:
         )
         if unknown:
             raise ValueError(f"unknown data classes in contracts: {', '.join(unknown)}")
-        self._spans: dict[str, list[Span]] = {}
+        self._spans: dict[str, TraceRead] = {}
+        self._lock = RLock()
 
     def _traces(self) -> TraceSource | None:
         t = self.config.traces
@@ -141,28 +155,84 @@ class Observability:
     def window(self, text: str | None = None) -> Window:
         return Window(text=text or self.config.window)
 
+    def _read(self, window: Window) -> TraceRead:
+        # One in-flight fetch per instance. A failed fetch never extends the previous TTL.
+        with self._lock:
+            cached = self._spans.get(window.text)
+            if cached and monotonic() < cached.expires:
+                return cached
+            observed = datetime.now(UTC)
+            spans = list(self.traces.spans(window.seconds)) if self.traces else []
+            if isinstance(self.traces, OtlpFileSource):
+                observed = datetime.fromtimestamp(max((s.start_ns for s in spans), default=0) / 1e9, UTC)
+            capped = isinstance(self.traces, JaegerSource) and self.traces.capped
+            read = TraceRead(spans, observed, datetime.now(UTC), monotonic() + 60, capped)
+            self._spans.pop(window.text, None)
+            if len(self._spans) >= 8:
+                self._spans.pop(next(iter(self._spans)))
+            self._spans[window.text] = read
+            return read
+
     def spans(self, window: Window) -> list[Span]:
-        if self.traces is None:
-            return []
-        if window.text not in self._spans:
-            self._spans[window.text] = list(self.traces.spans(window.seconds))
-        return self._spans[window.text]
+        return self._read(window).spans
 
     def services(self, window: Window) -> list[str]:
         if self.config.services:
             return list(self.config.services)
         return sorted({s.service for s in self.spans(window) if analysis._entry(s)})
 
-    def runtime_facts(self, window: str | None = None) -> list[RuntimeFact]:
-        """Edges from traces, plus service-graph edges between services the traces didn't connect."""
+    def snapshot(self, window: str | None = None) -> dict:
+        """One domain refresh. Missing rates mean unknown. Never scale capped or biased samples."""
         w = self.window(window)
-        facts = analysis.runtime_edges(self.spans(w), w, self.config.sample_ratio)
-        seen = {(f.source, f.target) for f in facts}
+        sources = []
+        mine = set(self.config.services or [])
+
+        def add(name, observed, fetched, complete, facts):
+            sources.append(
+                dict(
+                    source=name,
+                    window=w.text,
+                    observed_at=observed.isoformat(),
+                    fetched_at=fetched.isoformat(),
+                    complete=complete,
+                    facts=[
+                        f.model_dump(mode="json") for f in facts if not mine or f.source in mine or f.target in mine
+                    ],
+                )
+            )
+
+        if self.traces is not None:
+            read = self._read(w)
+            offline = isinstance(self.traces, OtlpFileSource)
+            basis = "capped" if read.capped else self.config.sampling
+            facts = analysis.runtime_edges(read.spans, w, self.config.sample_ratio if basis == "uniform" else 1)
+            for f in facts:
+                f.rate_basis = basis
+                if basis != "uniform":
+                    f.calls_per_min = None
+            add(
+                "otlp_file" if offline else "jaeger",
+                read.observed_at,
+                read.fetched_at,
+                not read.capped and (not offline or bool(read.spans)),
+                facts,
+            )
         if self.service_graph is not None:
-            facts += [f for f in self.service_graph.facts(w) if (f.source, f.target) not in seen]
-        if self.config.services:
-            mine = set(self.config.services)
-            facts = [f for f in facts if f.source in mine or f.target in mine]
+            start = datetime.now(UTC)
+            pairs = self.service_graph.facts(w)
+            for f in pairs:
+                f.rate_basis = "service_graph"
+            add("service_graph", start, datetime.now(UTC), True, pairs)
+        return dict(version=2, domain=self.config.domain, sources=sources)
+
+    def runtime_facts(self, window: str | None = None) -> list[RuntimeFact]:
+        facts = [
+            RuntimeFact.model_validate(row) for batch in self.snapshot(window)["sources"] for row in batch["facts"]
+        ]
+        pairs = {(f.source, f.target, f.kind) for f in facts if f.rate_basis == "service_graph"}
+        for f in facts:
+            if f.rate_basis != "service_graph" and (f.source, f.target, f.kind) in pairs:
+                f.calls_per_min, f.rate_basis = None, "detail_only"
         return facts
 
     def traffic(self, service: str, window: str | None = None) -> analysis.TrafficProfile:
@@ -171,7 +241,9 @@ class Observability:
 
     def journeys(self, window: str | None = None, limit: int = 20) -> list[analysis.Journey]:
         w = self.window(window)
-        spans = self.spans(w)
+        return self._journeys(self.spans(w), limit)
+
+    def _journeys(self, spans, limit):
         if self.config.services:
             mine = set(self.config.services)
             traces = {s.trace_id for s in spans if s.service in mine}
@@ -186,7 +258,12 @@ class Observability:
     def profile(self, window: str | None = None) -> dict[str, Any]:
         """The domain's test-data profile, for testdata/profile.yaml in its governance repo."""
         w = self.window(window)
+        read = self._read(w)
+        services = self.config.services or sorted({s.service for s in read.spans if analysis._entry(s)})
         return {
+            "observed_at": read.observed_at.isoformat(),
+            "capped": read.capped,
+            "sampling": self.config.sampling,
             "domain": self.config.domain,
             "generated_at": datetime.now(UTC).replace(microsecond=0).isoformat(),
             "window": w.text,
@@ -196,7 +273,10 @@ class Observability:
                 "classified_columns": "name and class only",
                 "sample_ratio": self.config.sample_ratio,
             },
-            "traffic": [self.traffic(s, w.text).model_dump(exclude={"window"}) for s in self.services(w)],
-            "journeys": [j.model_dump() for j in self.journeys(w.text)],
+            "traffic": [
+                analysis.traffic(read.spans, s, w, self.config.min_cell).model_dump(exclude={"window"})
+                for s in services
+            ],
+            "journeys": [j.model_dump() for j in self._journeys(read.spans, 20)],
             "data": [self.data(d).model_dump() for d in sorted(self.databases)],
         }

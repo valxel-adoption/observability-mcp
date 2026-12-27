@@ -102,7 +102,7 @@ def _env(name: str | None) -> str | None:
 @dataclass(frozen=True)
 class TraceRead:
     spans: list[Span]
-    observed_at: datetime
+    observed_at: datetime | None
     fetched_at: datetime
     expires: float
     capped: bool
@@ -164,7 +164,8 @@ class Observability:
             observed = datetime.now(UTC)
             spans = list(self.traces.spans(window.seconds)) if self.traces else []
             if isinstance(self.traces, OtlpFileSource):
-                observed = datetime.fromtimestamp(max((s.start_ns for s in spans), default=0) / 1e9, UTC)
+                latest = max((s.start_ns for s in spans), default=0)
+                observed = datetime.fromtimestamp(latest / 1e9, UTC) if latest > 0 else None
             capped = isinstance(self.traces, JaegerSource) and self.traces.capped
             read = TraceRead(spans, observed, datetime.now(UTC), monotonic() + 60, capped)
             self._spans.pop(window.text, None)
@@ -188,6 +189,9 @@ class Observability:
         mine = set(self.config.services or [])
 
         def add(name, observed, fetched, complete, facts):
+            # Never fabricate a watermark for an undated offline source. Other feeds can still advance.
+            if observed is None:
+                return
             sources.append(
                 dict(
                     source=name,
@@ -261,7 +265,7 @@ class Observability:
         read = self._read(w)
         services = self.config.services or sorted({s.service for s in read.spans if analysis._entry(s)})
         return {
-            "observed_at": read.observed_at.isoformat(),
+            "observed_at": read.observed_at.isoformat() if read.observed_at else None,
             "capped": read.capped,
             "sampling": self.config.sampling,
             "domain": self.config.domain,

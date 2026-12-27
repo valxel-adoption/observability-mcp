@@ -93,3 +93,36 @@ def test_failed_source_does_not_push_empty_or_log_payload(monkeypatch, capsys):
     assert cli.main(["runtime", "--config", "unused", "--push", "http://mapper"], obs, client) == 1
     assert not client.post.called
     assert "SYNTHETIC_782" not in capsys.readouterr().err
+
+
+def test_empty_offline_file_has_no_clock_and_cannot_poison_graph(tmp_path):
+    path = tmp_path / "spans.json"
+    path.write_text('{"resourceSpans":[]}')
+    obs = Observability(Config(domain="shop"), traces=OtlpFileSource(path))
+    assert obs.snapshot()["sources"] == []
+    assert obs.profile()["observed_at"] is None
+    graph = Mock()
+    graph.facts.return_value = [
+        RuntimeFact(source="a", target="b", kind="http", detail="service graph", calls_per_min=42, window="7d")
+    ]
+    obs.service_graph = graph
+    (batch,) = obs.snapshot()["sources"]
+    assert batch["source"] == "service_graph" and batch["facts"][0]["calls_per_min"] == 42
+
+
+def test_service_graph_omits_nonfinite_samples():
+    import json
+
+    from valxel_obs.sources.metrics import PrometheusServiceGraph
+
+    client = Mock()
+    rows = [
+        {"metric": {"client": "a", "server": str(i)}, "value": [0, value]}
+        for i, value in enumerate(["NaN", "+Inf", "-Inf", "420"])
+    ]
+    client.get.return_value.json.return_value = {"data": {"result": rows}}
+    obs = Observability(Config(domain="shop"), service_graph=PrometheusServiceGraph("http://fake", client=client))
+    payload = obs.snapshot("10m")
+    json.dumps(payload, allow_nan=False)
+    (fact,) = payload["sources"][0]["facts"]
+    assert fact["calls_per_min"] == 42

@@ -5,6 +5,8 @@ carry the protocol only."""
 
 from __future__ import annotations
 
+import math
+
 import httpx
 
 from ..models import EdgeKind, RuntimeFact, Window
@@ -43,7 +45,7 @@ class PrometheusServiceGraph:
             if not client or not server or client == server or ctype == "database":
                 continue
             calls = float(r.get("value", [0, "0"])[1])
-            if calls <= 0:
+            if not math.isfinite(calls) or calls <= 0:
                 continue
             kind = EdgeKind.TOPIC if ctype == "messaging_system" else self.default_kind
             out.append(

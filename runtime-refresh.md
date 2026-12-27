@@ -7,3 +7,9 @@ Declare sampling in the domain configuration. The default unknown, tail and per_
 For overlapping sources, use a compatible unsampled service graph for pair totals. Preserve the trace operation details separately. Never add pair totals and operation rates. The flat runtime output includes rate_basis. The version 2 push separates sources so the receiver can judge freshness independently.
 
 A partial push can be accepted for diagnostics. Monitor the receiver's per-source state as well as publisher exit codes. When telemetry is enabled the publisher exports a refresh span, outcome counter and cap hits. Include the refresh instruments in the platform collector allowlist.
+
+## Upgrade checks
+
+Existing configurations default to unknown sampling. Numeric trace rates become null until the operator explicitly selects uniform sampling and verifies the ratio. Service-graph totals remain available.
+
+An empty or undated offline file is omitted from the push. Mapper retains any previous observation with its original expiry. A never-seen expected source reports missing. If no other source is available the publisher exits nonzero without posting. A complete empty live query still has a valid clock. Non-finite service-graph samples are discarded before JSON encoding.

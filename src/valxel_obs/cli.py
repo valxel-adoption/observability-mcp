@@ -21,12 +21,19 @@ import yaml
 from .config import Observability, load_config
 
 
-def push(url: str, facts: list[dict], client: httpx.Client | None = None) -> dict:
+def push(url: str, facts: dict, client: httpx.Client | None = None, headers: dict | None = None) -> dict:
     key = os.environ.get("VALXEL_ESTATE_MAPPER_API_KEY")
     if not key:
         raise RuntimeError("VALXEL_ESTATE_MAPPER_API_KEY is not set")
-    http = client or httpx.Client(timeout=60)
-    resp = http.post(f"{url.rstrip('/')}/v1/estate/runtime", json=facts, headers={"Authorization": f"Bearer {key}"})
+    if client is None:
+        with httpx.Client(timeout=60) as http:
+            return push(url, facts, http, headers)
+    http = client
+    resp = http.post(
+        f"{url.rstrip('/')}/v1/estate/runtime",
+        json=facts,
+        headers={**(headers or {}), "Authorization": f"Bearer {key}"},
+    )
     resp.raise_for_status()
     return resp.json()
 
@@ -64,12 +71,17 @@ def main(argv: list[str] | None = None, obs: Observability | None = None, client
     try:
         obs = obs or Observability(load_config(args.config))
         if args.command == "runtime":
-            facts = [f.model_dump(mode="json") for f in obs.runtime_facts(args.window)]
             if args.push:
-                result = push(args.push, facts, client)
-                print(json.dumps({"pushed": len(facts), "estate_mapper": result}))
+                from .refresh import deliver
+
+                payload, result = deliver(obs, args.window, args.push, client, push)
+                print(
+                    json.dumps(
+                        {"pushed": sum(len(src["facts"]) for src in payload["sources"]), "estate_mapper": result}
+                    )
+                )
             else:
-                json.dump(facts, sys.stdout, indent=1)
+                json.dump([f.model_dump(mode="json") for f in obs.runtime_facts(args.window)], sys.stdout, indent=1)
                 print()
             return 0
         if args.command == "profile":
@@ -85,7 +97,15 @@ def main(argv: list[str] | None = None, obs: Observability | None = None, client
         build_server(obs).run()
         return 0
     except (ValueError, KeyError, RuntimeError, httpx.HTTPError, OSError) as exc:
-        print(f"valxel-obs: {exc}", file=sys.stderr)
+        if args.command == "runtime" and args.push:
+            detail = (
+                "VALXEL_ESTATE_MAPPER_API_KEY is not set"
+                if not os.environ.get("VALXEL_ESTATE_MAPPER_API_KEY")
+                else type(exc).__name__
+            )
+            print(f"valxel-obs: {detail}", file=sys.stderr)
+        else:
+            print(f"valxel-obs: {exc}", file=sys.stderr)
         return 1
 
 

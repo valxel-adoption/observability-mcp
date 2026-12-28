@@ -131,7 +131,9 @@ def test_profile_and_cli(shop_traces, shop_db, tmp_path, capsys):
 
     def mapper(request: httpx.Request) -> httpx.Response:
         seen["auth"] = request.headers["authorization"]
-        seen["facts"] = json.loads(request.content)
+        payload = json.loads(request.content)
+        assert payload["version"] == 2 and payload["domain"] == "shop"
+        seen["facts"] = payload["sources"][0]["facts"]
         return httpx.Response(200, json={"facts": len(seen["facts"]), "edges": 9})
 
     client = httpx.Client(transport=httpx.MockTransport(mapper))
@@ -146,7 +148,9 @@ def test_push_sends_facts_to_the_estate_mapper(shop_traces, monkeypatch, capsys)
     def mapper(request: httpx.Request) -> httpx.Response:
         seen["url"] = str(request.url)
         seen["auth"] = request.headers["authorization"]
-        seen["facts"] = json.loads(request.content)
+        payload = json.loads(request.content)
+        assert payload["version"] == 2 and payload["domain"] == "shop"
+        seen["facts"] = payload["sources"][0]["facts"]
         return httpx.Response(200, json={"facts": len(seen["facts"]), "edges": 9})
 
     client = httpx.Client(transport=httpx.MockTransport(mapper))

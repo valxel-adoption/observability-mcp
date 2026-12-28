@@ -12,7 +12,7 @@ from .config import Observability
 
 def build_server(obs: Observability) -> Any:
     from mcp.server.mcpserver import MCPServer  # optional dependency: pip install valxel-obs[service]
-    from mcp.types import ToolAnnotations
+    from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
     mcp = MCPServer(
         "valxel-observability",
@@ -25,46 +25,50 @@ def build_server(obs: Observability) -> Any:
     # Reads from the domain's tracing, metrics and databases, all outside this server.
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=True)
 
-    def answer(tool: str, fn: Any, *args: Any, **kwargs: Any) -> str:
+    def answer(tool: str, fn: Any, *args: Any, **kwargs: Any) -> Any:
         with telemetry.tool_span(tool, domain=obs.config.domain) as out:
             try:
                 result = fn(*args, **kwargs)
-            except (KeyError, ValueError, RuntimeError) as exc:
-                out.update(outcome="error", error_type=type(exc).__name__)
-                return json.dumps({"error": str(exc).strip("'\"")})
-            out["items"] = len(result) if isinstance(result, list) else 1
-        if isinstance(result, list):
-            return json.dumps([r.model_dump(mode="json") if hasattr(r, "model_dump") else r for r in result], indent=1)
-        return json.dumps(result.model_dump(mode="json") if hasattr(result, "model_dump") else result, indent=1)
+                rows = result if isinstance(result, list) else [result]
+                values = [r.model_dump(mode="json") if hasattr(r, "model_dump") else r for r in rows]
+                payload = json.dumps(values if isinstance(result, list) else values[0], indent=1, allow_nan=False)
+                out["items"] = len(rows)
+                return payload
+            except Exception as exc:
+                kind = type(exc).__name__
+                out.update(outcome="error", error_type=kind)
+                return CallToolResult(
+                    is_error=True, content=[TextContent(type="text", text=json.dumps({"error": {"type": kind}}))]
+                )
 
     @mcp.tool(annotations=read_only)
-    def runtime_edges(window: str = "") -> str:
+    def runtime_edges(window: str = "") -> Any:
         """Edges between services seen at runtime over the window ("7d", "24h"): source, target, kind
         (http, grpc, topic), the route, gRPC service or topic, and calls per minute. Estate Mapper takes
         these on POST /v1/estate/runtime."""
         return answer("runtime_edges", obs.runtime_facts, window or None)
 
     @mcp.tool(annotations=read_only)
-    def traffic_profile(service: str, window: str = "") -> str:
+    def traffic_profile(service: str, window: str = "") -> Any:
         """A service's request mix: per operation, its share of calls, error rate, p50/p95 latency and
         request size. Operations with too few calls to report are counted, not named."""
         return answer("traffic_profile", obs.traffic, service, window or None)
 
     @mcp.tool(annotations=read_only)
-    def journeys(window: str = "", limit: int = 20) -> str:
+    def journeys(window: str = "", limit: int = 20) -> Any:
         """The most common sequences of operations requests pass through, across services, with their
         share of traffic. Test journeys and load models start from these."""
         return answer("journeys", obs.journeys, window or None, max(1, min(limit, 100)))
 
     @mcp.tool(annotations=read_only)
-    def data_profile(database: str) -> str:
+    def data_profile(database: str) -> Any:
         """A database's shape from its statistics: row counts, per column null rate, distinct values
         and width, and children per parent for each foreign key. Classified columns show name and
         class only. Never reads rows."""
         return answer("data_profile", obs.data, database)
 
     @mcp.tool(annotations=read_only)
-    def testdata_profile(window: str = "") -> str:
+    def testdata_profile(window: str = "") -> Any:
         """The domain's whole test-data profile (traffic, journeys, data shape), as kept in
         testdata/profile.yaml in its governance repo."""
         return answer("testdata_profile", obs.profile, window or None)

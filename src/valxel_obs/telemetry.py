@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import traceback
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
@@ -115,12 +116,17 @@ class JsonFormatter(logging.Formatter):
             "time": self.formatTime(record, "%Y-%m-%dT%H:%M:%S%z"),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": "exception" if record.exc_info else record.getMessage(),
         }
         if tid := _trace_id():
             out["trace_id"] = tid
         if record.exc_info:
-            out["exception"] = self.formatException(record.exc_info)
+            kind, _, tb = record.exc_info
+            # Never format exceptions or source lines. Messages, arguments and paths may contain customer data.
+            out["exception"] = {
+                "type": kind.__name__ if kind else "Unknown",
+                "frames": [{"function": frame.f_code.co_name, "line": line} for frame, line in traceback.walk_tb(tb)],
+            }
         return json.dumps(out)
 
 

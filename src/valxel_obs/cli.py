@@ -21,17 +21,36 @@ import yaml
 from .config import Observability, load_config
 
 
+def encrypted(url: str) -> bool:
+    """https, or plain http to this cluster's own services when the mesh encrypts it (the tool's chart says so)."""
+    at = httpx.URL(url)
+    inside = "." not in at.host or at.host.endswith(".svc.cluster.local")
+    return at.scheme == "https" or (at.scheme == "http" and inside and os.environ.get("VALXEL_MESH_MTLS") == "1")
+
+
+def traded(identity: str, url: str, http: httpx.Client) -> str:
+    """This pod's own token, traded at the tool for a few minutes' permission to publish. The tool may first have
+    to start Estate Mapper, so it can take a few minutes to answer."""
+    if not encrypted(url):
+        raise ValueError("the token exchange requires an encrypted connection")
+    resp = http.post(url, headers={"Authorization": f"Bearer {identity}"}, timeout=240)
+    resp.raise_for_status()
+    return resp.json()["access_token"]
+
+
 def push(url: str, facts: dict, client: httpx.Client | None = None, headers: dict | None = None) -> dict:
     if client is None:
         with httpx.Client(timeout=60) as http:
             return push(url, facts, http, headers)
     # Read a fresh publisher credential at dispatch. A broken projection never falls back to a shared key.
     if "VALXEL_ESTATE_MAPPER_TOKEN_FILE" in os.environ:
-        if httpx.URL(url).scheme != "https":
-            raise ValueError("scoped publication requires HTTPS")
+        if not encrypted(url):
+            raise ValueError("scoped publication requires an encrypted connection")
         key = Path(os.environ["VALXEL_ESTATE_MAPPER_TOKEN_FILE"]).read_text().strip()
         if not key:
             raise RuntimeError("empty runtime publisher credential")
+        if exchange := os.environ.get("VALXEL_ESTATE_MAPPER_TOKEN_URL"):
+            key = traded(key, exchange, client)
     else:
         key = os.environ.get("VALXEL_ESTATE_MAPPER_API_KEY")
         if not key:

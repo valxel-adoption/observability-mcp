@@ -7,7 +7,13 @@ import json
 from typing import Any
 
 from . import telemetry
-from .config import Observability
+from .config import InvalidWindow, Observability, UnknownDatabase
+
+# Keep wire types stable. Only these exact input failures receive fixed public guidance.
+_INPUT_ERRORS = {
+    UnknownDatabase: ("KeyError", "Use a database identifier configured for this domain."),
+    InvalidWindow: ("ValidationError", "Use a positive integer followed by m, h or d (for example 24h)."),
+}
 
 
 def build_server(obs: Observability) -> Any:
@@ -35,10 +41,13 @@ def build_server(obs: Observability) -> Any:
                 out["items"] = len(rows)
                 return payload
             except Exception as exc:
-                kind = type(exc).__name__
+                kind, hint = _INPUT_ERRORS.get(type(exc), (type(exc).__name__, None))
+                error = {"type": kind}
+                if hint:
+                    error["hint"] = hint
                 out.update(outcome="error", error_type=kind)
                 return CallToolResult(
-                    is_error=True, content=[TextContent(type="text", text=json.dumps({"error": {"type": kind}}))]
+                    is_error=True, content=[TextContent(type="text", text=json.dumps({"error": error}))]
                 )
 
     @mcp.tool(annotations=read_only)

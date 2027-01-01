@@ -16,7 +16,7 @@ from time import monotonic
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import analysis
 from .models import EdgeKind, RuntimeFact, Span, Window
@@ -108,6 +108,14 @@ class TraceRead:
     capped: bool
 
 
+class UnknownDatabase(KeyError):
+    """The requested database is not configured."""
+
+
+class InvalidWindow(ValueError):
+    """The supplied time window is invalid."""
+
+
 class Observability:
     """What the CLI and the MCP tools ask of one domain's observability."""
 
@@ -153,7 +161,12 @@ class Observability:
         return {d.name: PostgresStats(_env(d.dsn_env) or "", d.schema_name) for d in self.config.databases}
 
     def window(self, text: str | None = None) -> Window:
-        return Window(text=text or self.config.window)
+        try:
+            return Window(text=text or self.config.window)
+        except ValidationError:
+            if not text:
+                raise  # a broken server default is not a client input error
+            raise InvalidWindow("Use a positive integer followed by m, h or d.") from None
 
     def _read(self, window: Window) -> TraceRead:
         # One in-flight fetch per instance. A failed fetch never extends the previous TTL.
@@ -256,7 +269,7 @@ class Observability:
 
     def data(self, database: str) -> analysis.DataProfile:
         if database not in self.databases:
-            raise KeyError(f"no database {database!r}; configured: {', '.join(sorted(self.databases)) or 'none'}")
+            raise UnknownDatabase("Use a configured database identifier.")
         return analysis.data_profile(self.databases[database], database, self.contracts, self.config.min_cell)
 
     def profile(self, window: str | None = None) -> dict[str, Any]:

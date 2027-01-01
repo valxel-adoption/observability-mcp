@@ -60,3 +60,34 @@ def test_call_and_response_share_one_failure(case):
         (point,) = metric.data.data_points
         assert point.attributes["outcome"] == "error"
         assert (point.value if metric.name.endswith("calls") else point.count) == 1
+
+
+@pytest.mark.parametrize(
+    ("tool", "field", "kind", "hint"),
+    [
+        ("data_profile", "database", "KeyError", "Use a database identifier configured for this domain."),
+        (
+            "runtime_edges",
+            "window",
+            "ValidationError",
+            "Use a positive integer followed by m, h or d (for example 24h).",
+        ),
+    ],
+)
+def test_public_input_guidance(tool, field, kind, hint):
+    from valxel_obs.config import Config, Observability
+
+    obs = Observability(Config(domain="shop"), databases={"PRIVATE_DB": SimpleNamespace()})
+    result = asyncio.run(build_server(obs).call_tool(tool, {field: "SYNTHETIC_782"}))
+    assert result.is_error
+    assert json.loads(result.content[0].text) == {"error": {"type": kind, "hint": hint}}
+    assert all(marker not in result.model_dump_json() for marker in ("PRIVATE_DB", "SYNTHETIC_782"))
+
+
+def test_internal_lookup_error_gets_no_input_guidance():
+    def fail(database):
+        raise KeyError("PRIVATE_DB")
+
+    server = build_server(SimpleNamespace(config=SimpleNamespace(domain="d", min_cell=11), data=fail))
+    result = asyncio.run(server.call_tool("data_profile", {"database": "x"}))
+    assert json.loads(result.content[0].text) == {"error": {"type": "KeyError"}}

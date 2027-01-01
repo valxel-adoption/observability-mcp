@@ -22,12 +22,20 @@ from .config import Observability, load_config
 
 
 def push(url: str, facts: dict, client: httpx.Client | None = None, headers: dict | None = None) -> dict:
-    key = os.environ.get("VALXEL_ESTATE_MAPPER_API_KEY")
-    if not key:
-        raise RuntimeError("VALXEL_ESTATE_MAPPER_API_KEY is not set")
     if client is None:
         with httpx.Client(timeout=60) as http:
             return push(url, facts, http, headers)
+    # Read a fresh publisher credential at dispatch. A broken projection never falls back to a shared key.
+    if "VALXEL_ESTATE_MAPPER_TOKEN_FILE" in os.environ:
+        if httpx.URL(url).scheme != "https":
+            raise ValueError("scoped publication requires HTTPS")
+        key = Path(os.environ["VALXEL_ESTATE_MAPPER_TOKEN_FILE"]).read_text().strip()
+        if not key:
+            raise RuntimeError("empty runtime publisher credential")
+    else:
+        key = os.environ.get("VALXEL_ESTATE_MAPPER_API_KEY")
+        if not key:
+            raise RuntimeError("VALXEL_ESTATE_MAPPER_API_KEY is not set")
     http = client
     resp = http.post(
         f"{url.rstrip('/')}/v1/estate/runtime",
@@ -100,7 +108,8 @@ def main(argv: list[str] | None = None, obs: Observability | None = None, client
         if args.command == "runtime" and args.push:
             detail = (
                 "VALXEL_ESTATE_MAPPER_API_KEY is not set"
-                if not os.environ.get("VALXEL_ESTATE_MAPPER_API_KEY")
+                if "VALXEL_ESTATE_MAPPER_TOKEN_FILE" not in os.environ
+                and not os.environ.get("VALXEL_ESTATE_MAPPER_API_KEY")
                 else type(exc).__name__
             )
             print(f"valxel-obs: {detail}", file=sys.stderr)

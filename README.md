@@ -45,10 +45,16 @@ pip install -e ".[postgres,service]"
 export JAEGER_RO_TOKEN=... LEDGER_RO_DSN=postgresql://ro@replica/ledger
 
 valxel-obs runtime --config obs.yaml                                  # print runtime facts
-VALXEL_ESTATE_MAPPER_API_KEY=... valxel-obs runtime --config obs.yaml --push https://estate-mapper.internal
+# Shared Estate Mapper (S5). Project a fresh workspace-bound runtime.publish token for each run.
+VALXEL_ESTATE_MAPPER_TOKEN_FILE=/run/obs/publisher.jwt valxel-obs runtime --config obs.yaml --push https://estate-mapper.internal
 valxel-obs profile --config obs.yaml --out testdata/profile.yaml
 valxel-obs mcp --config obs.yaml                                      # MCP tools over stdio
 ```
+
+For a shared mapper the publisher needs only `runtime.publish`. If set, `VALXEL_WORKSPACE`
+must match the credential. A missing or empty configured token file stops publication.
+Older standalone installations can still supply `VALXEL_ESTATE_MAPPER_API_KEY` with no
+token file configured. Retire that key at the shared-service cutover.
 
 ## MCP tools
 

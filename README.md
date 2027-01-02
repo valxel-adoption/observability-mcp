@@ -53,11 +53,13 @@ valxel-obs mcp --config obs.yaml                                      # MCP tool
 
 For a shared mapper the publisher needs only `runtime.publish`. If set, `VALXEL_WORKSPACE`
 must match the credential. A missing or empty configured token file stops publication.
-Beside a shared Estate Mapper, in the Valxel tool's chart (`observabilityMcp.publishers`), the token
-file holds the pod's own Kubernetes token and `VALXEL_ESTATE_MAPPER_TOKEN_URL` is the tool's exchange:
-each run trades it for a 4-minute token that can only publish to one workspace, then sends the facts
-straight to Estate Mapper. `VALXEL_MESH_MTLS=1`, which the chart sets with the mesh on, allows `http` to
-the cluster's own services, where the mesh makes it mutual TLS. Anywhere else it must be `https`.
+Beside a shared Estate Mapper, in the Valxel tool's chart (`observabilityMcp.publishers`),
+`VALXEL_ESTATE_MAPPER_IDENTITY_FILE` holds the pod's own Kubernetes token and
+`VALXEL_ESTATE_MAPPER_TOKEN_URL` is the tool's exchange. Each run trades one for a 4-minute token that can
+only publish to one workspace, then sends the facts straight to Estate Mapper. Both settings are needed:
+with either missing or blank, nothing is sent. `VALXEL_MESH_MTLS=1`, which the chart sets with the mesh
+on, allows `http` to the tool's API for the exchange and to `estate-mapper` for the facts, where the mesh
+makes it mutual TLS. Anywhere else it must be `https`.
 Older standalone installations can still supply `VALXEL_ESTATE_MAPPER_API_KEY` with no
 token file configured. Retire that key at the shared-service cutover.
 
